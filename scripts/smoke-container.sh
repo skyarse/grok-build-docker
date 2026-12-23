@@ -13,6 +13,7 @@ i=0
 while [ "$i" -lt 90 ]; do
   if curl -sf -o /dev/null "http://127.0.0.1:${port}/"; then
     test "$(docker exec "$name" id -u)" = 1000
+    docker exec "$name" test ! -e /usr/bin/pebble
     curl -fsS -o /dev/null "http://127.0.0.1:${port}/token"
     exit 0
   fi
