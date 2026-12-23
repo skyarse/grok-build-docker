@@ -15,6 +15,8 @@ while [ "$i" -lt 90 ]; do
     test "$(docker exec "$name" id -u)" = 1000
     docker exec "$name" test ! -e /usr/bin/pebble
     curl -fsS -o /dev/null "http://127.0.0.1:${port}/token"
+    probe=$(docker inspect --format '{{index .Config.Healthcheck.Test 1}}' "$name")
+    docker exec "$name" sh -ec "$probe"
     exit 0
   fi
   i=$((i + 1))

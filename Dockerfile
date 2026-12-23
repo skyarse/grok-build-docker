@@ -97,4 +97,8 @@ RUN chmod 755 /usr/local/bin/entrypoint.sh /app/tab.sh /usr/local/libexec/ghwrap
 USER coder
 WORKDIR /projects
 EXPOSE 7681
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD expected=200; if [ -n "${PASSWORD:-}" ]; then expected=401; fi; \
+        test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:7681/)" = "$expected" \
+        && curl -fsS -o /dev/null http://127.0.0.1:7682/token
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

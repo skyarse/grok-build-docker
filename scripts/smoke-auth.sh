@@ -9,6 +9,8 @@ url=http://127.0.0.1:17682
 for _ in {1..30}; do
     if [[ $(curl -s -o /dev/null -w '%{http_code}' "$url/") == 401 ]]; then
         curl -fsS -o /dev/null --user "smoke:$PASSWORD" "$url/"
+        probe=$(docker inspect --format '{{index .Config.Healthcheck.Test 1}}' "$name")
+        docker exec "$name" sh -ec "$probe"
         exit 0
     fi
     sleep 1
