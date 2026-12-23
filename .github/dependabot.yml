@@ -2,25 +2,31 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    target-branch: main
     schedule:
       interval: weekly
       day: friday
       time: "09:00"
       timezone: UTC
-    target-branch: deps
     groups:
       actions:
+        update-types:
+          - minor
+          - patch
         patterns:
           - "*"
   - package-ecosystem: docker
     directory: /
+    target-branch: main
     schedule:
       interval: weekly
       day: friday
       time: "09:00"
       timezone: UTC
-    target-branch: deps
     groups:
       docker:
+        update-types:
+          - minor
+          - patch
         patterns:
           - "*"

@@ -4,18 +4,22 @@ set -euo pipefail
 AUTH_USER="${USER:-}"
 AUTH_PASSWORD="${PASSWORD:-}"
 
-# Bind mounts created by Docker are root-owned. Fix the mount roots only.
-mkdir -p /core/bin /skills /projects /terminal/themes /terminal/fonts /home/coder
-for dir in /core /utilities /skills /projects /terminal /home/coder /app; do
-    mkdir -p "$dir"
-    chown 1000:1000 "$dir"
+unset PASSWORD
+if [[ $EUID -ne 1000 ]]; then
+    echo "Start this image as coder (UID 1000)." >&2
+    exit 1
+fi
+for dir in /core /utilities /skills /projects /terminal /home/coder; do
+    if [[ ! -w "$dir" || ! -x "$dir" ]]; then
+        echo "Mount $dir must be writable by UID 1000." >&2
+        exit 1
+    fi
 done
-# /core itself is fixed above, but mkdir created /core/bin as root.
-chown -R 1000:1000 /core/bin
+mkdir -p /core/bin /terminal/themes /terminal/fonts
 chmod 755 /core/bin
 
 as_coder() {
-    runuser -u coder --preserve-environment -- env \
+    env \
         HOME=/home/coder \
         USER=coder \
         LOGNAME=coder \
@@ -73,7 +77,6 @@ if [ -d /core/skills ] && [ ! -L /core/skills ]; then
 fi
 if [ ! -e /core/skills ] && [ ! -L /core/skills ]; then
     ln -s /skills /core/skills
-    chown -h 1000:1000 /core/skills 2>/dev/null || true
 fi
 
 if [ ! -f /core/AGENTS.md ]; then
@@ -89,7 +92,6 @@ if [ ! -f /core/AGENTS.md ]; then
    - `/projects`: User workspaces and git repositories.
 4. **Web UI**: `/terminal/index.html` and `/terminal/themes/*.json` are the browser UI. Refresh the page to see edits. Do not rebuild the image for theme changes.
 EOF
-    chown 1000:1000 /core/AGENTS.md
 fi
 
 # The updater only swaps a symlink. A regular file at /core/bin/grok makes
@@ -107,8 +109,6 @@ persist_grok_home() {
     if [ ! -L /home/coder/.grok ]; then
         ln -sfn /core /home/coder/.grok
     fi
-    chown -h 1000:1000 /home/coder/.grok 2>/dev/null || true
-    chown 1000:1000 /core/downloads /core/bin
 }
 
 # gh and git identity must live on /core. /home/coder is wiped when the
@@ -122,8 +122,6 @@ persist_github_auth() {
         cp -a /home/coder/.gitconfig /core/gitconfig
     fi
     touch /core/gitconfig
-    chown -R 1000:1000 /core/gh
-    chown 1000:1000 /core/gitconfig
     chmod 700 /core/gh
     chmod 600 /core/gitconfig /core/gh/hosts.yml /core/gh/config.yml 2>/dev/null || true
 }
@@ -139,7 +137,6 @@ link_managed() {
             base="$(basename "$target")"
             if [ "$target" != "/core/downloads/${base}" ]; then
                 cp -f "$target" "/core/downloads/${base}"
-                chown 1000:1000 "/core/downloads/${base}"
                 chmod 755 "/core/downloads/${base}"
             fi
             ln -sfn "../downloads/${base}" "$path"
@@ -151,42 +148,15 @@ link_managed() {
         esac
         dest="/core/downloads/${name}-managed-linux-${cpu}"
         mv -f "$path" "$dest"
-        chown 1000:1000 "$dest"
         chmod 755 "$dest"
         ln -sfn "../downloads/${name}-managed-linux-${cpu}" "$path"
     else
         return 0
     fi
-    chown -h 1000:1000 "$path" 2>/dev/null || true
 }
 
 persist_grok_home
 persist_github_auth
-
-cat << 'EOF' > /etc/zsh/zshrc
-export GROK_HOME=/core
-export GROK_BIN_DIR=/core/bin
-export MISE_DATA_DIR=/utilities/mise
-export MISE_CONFIG_DIR=/utilities/mise/config
-export MISE_CACHE_DIR=/utilities/mise/cache
-export CARGO_HOME=/utilities/cargo
-export RUSTUP_HOME=/utilities/rustup
-export UV_CACHE_DIR=/utilities/uv/cache
-export UV_PYTHON_INSTALL_DIR=/utilities/uv/python
-export UV_TOOL_DIR=/utilities/uv/tools
-export NPM_CONFIG_PREFIX=/utilities/npm
-export GH_CONFIG_DIR=/core/gh
-export GIT_CONFIG_GLOBAL=/core/gitconfig
-export PATH="/usr/local/libexec/ghwrap:/core/bin:/utilities/mise/shims:/utilities/cargo/bin:/utilities/uv/tools/bin:/utilities/npm/bin:/usr/local/sbin:/usr/sbin:/usr/local/bin:/usr/bin:/sbin:/bin"
-eval "$(mise activate zsh)"
-eval "$(starship init zsh)"
-if ! command -v grok >/dev/null 2>&1; then
-  echo "grok is not on PATH. Last lines of /core/grok-install.log:"
-  tail -n 40 /core/grok-install.log 2>/dev/null || true
-else
-  echo "Ready. Sign in once with 'grok login --device-auth', then run 'grok'. Install tools with 'mise use -g <tool>@latest'."
-fi
-EOF
 
 # Do not replace a file the user or the Grok installer already wrote.
 if [ ! -f /home/coder/.zshrc ]; then
@@ -214,7 +184,6 @@ set -g set-titles on
 set -g set-titles-string "#S"
 set -g history-limit 100000
 EOF
-chown 1000:1000 /home/coder/.zshrc /home/coder/.tmux.conf
 
 cd /projects
 
@@ -246,7 +215,6 @@ if [ ! -f /terminal/fonts/.pack ]; then
     printf 'fonts-1\n' > /terminal/fonts/.pack
 fi
 chmod -R a+rX /terminal
-chown -R 1000:1000 /terminal
 
 # Older volumes were seeded before copy-on-select. Insert the helper once.
 if [ -f /terminal/index.html ] && ! grep -q 'grok-copy-selection' /terminal/index.html; then
@@ -263,23 +231,25 @@ if [ -f /terminal/index.html ] && ! grep -q 'grok-copy-selection' /terminal/inde
     rm -f /tmp/index.html.new
 fi
 
+runtime=$(mktemp -d)
 if [ -n "$AUTH_PASSWORD" ]; then
     if [ -z "$AUTH_USER" ]; then
-        AUTH_USER=admin
+        AUTH_USER="admin"
     fi
-    htpasswd -bc /etc/nginx/ttyd.htpasswd "$AUTH_USER" "$AUTH_PASSWORD" >/dev/null
-    chown root:www-data /etc/nginx/ttyd.htpasswd
-    chmod 640 /etc/nginx/ttyd.htpasswd
+    printf '%s\n' "$AUTH_PASSWORD" | htpasswd -iBc "$runtime/ttyd.htpasswd" "$AUTH_USER"
+    chmod 600 "$runtime/ttyd.htpasswd"
+    cp /etc/nginx/nginx.conf "$runtime/nginx.conf"
     echo "Web UI basic auth enabled for ${AUTH_USER}."
 else
-    sed -i '/auth_basic/d' /etc/nginx/nginx.conf
+    sed '/auth_basic/d' /etc/nginx/nginx.conf > "$runtime/nginx.conf"
     echo "PASSWORD is empty; web UI is open without basic auth."
 fi
+unset AUTH_PASSWORD
 mkdir -p /tmp/nginx-client /tmp/nginx-proxy /tmp/nginx-fastcgi /tmp/nginx-uwsgi /tmp/nginx-scgi
 
 as_coder ttyd -i 127.0.0.1 -p 7682 -I /terminal/index.html -a -W -m 40 /app/tab.sh &
 ttyd_pid=$!
-nginx -g 'daemon off;' &
+nginx -e stderr -p "$runtime/" -c "$runtime/nginx.conf" -g 'daemon off;' &
 nginx_pid=$!
 
 # Downloads must not keep port 7681 closed. A stall stops at the timeout.
@@ -289,7 +259,6 @@ nginx_pid=$!
     if [ ! -x /core/bin/grok ]; then
         echo "Downloading Grok Build into /core/bin ..." | tee -a "$install_log"
         if curl -fsSL --max-time 60 https://x.ai/cli/install.sh -o /tmp/grok-install.sh; then
-            chown 1000:1000 /tmp/grok-install.sh
             if ! timeout 120 bash -c 'as_coder bash /tmp/grok-install.sh' >>"$install_log" 2>&1; then
                 echo "WARNING: grok install failed. See /core/grok-install.log" | tee -a "$install_log" >&2
             fi
@@ -297,22 +266,14 @@ nginx_pid=$!
         else
             echo "WARNING: could not download https://x.ai/cli/install.sh" | tee -a "$install_log" >&2
         fi
-        chown 1000:1000 "$install_log" 2>/dev/null || true
     fi
     link_managed grok
     link_managed agent
-    if [ -L /core/bin/grok ] || [ -x /core/bin/grok ]; then
-        ln -sfn /core/bin/grok /usr/local/bin/grok
-    fi
-    if [ -e /core/bin/agent ]; then
-        ln -sfn /core/bin/agent /usr/local/bin/agent
-    fi
     if [ -d /core/completions ] && ! grep -q '/core/completions' /home/coder/.zshrc 2>/dev/null; then
         cat >> /home/coder/.zshrc << 'EOF'
 fpath=(/core/completions $fpath)
 autoload -Uz compinit && compinit
 EOF
-        chown 1000:1000 /home/coder/.zshrc
     fi
     if [ ! -f /utilities/mise/.bootstrapped ]; then
         echo "Bootstrapping ripgrep, fd, uv, node into /utilities ..."
@@ -325,6 +286,7 @@ EOF
 ) &
 
 cleanup() {
+    rm -f "$runtime/ttyd.htpasswd" "$runtime/nginx.conf"
     if [ -n "${ttyd_pid:-}" ]; then
         pkill -TERM -P "$ttyd_pid" 2>/dev/null || true
         kill "$ttyd_pid" 2>/dev/null || true

@@ -6,12 +6,17 @@ port="${2:?port}"
 platform="${3:?platform}"
 name="smoke-$$"
 docker rm -f "$name" >/dev/null 2>&1 || true
-docker run -d --name "$name" --platform "$platform" -p "${port}:7681" "$image" >/dev/null
+docker run -d --name "$name" --platform "$platform" -p "127.0.0.1:${port}:7681" "$image" >/dev/null
 cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 i=0
 while [ "$i" -lt 90 ]; do
   if curl -sf -o /dev/null "http://127.0.0.1:${port}/"; then
+    test "$(docker exec "$name" id -u)" = 1000
+    docker exec "$name" test ! -e /usr/bin/pebble
+    curl -fsS -o /dev/null "http://127.0.0.1:${port}/token"
+    probe=$(docker inspect --format '{{index .Config.Healthcheck.Test 1}}' "$name")
+    docker exec "$name" sh -ec "$probe"
     exit 0
   fi
   i=$((i + 1))

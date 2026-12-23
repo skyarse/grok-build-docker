@@ -3,6 +3,12 @@ name: Publish dev image
 on:
   push:
     branches: [dev]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   checks:
@@ -12,15 +18,50 @@ jobs:
       group: dev-checks
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Test version bump
         run: bash tests/bump-version.test.sh
       - name: Test catalogs
         run: node --test tests/i18n.test.mjs
 
-  publish:
+  security:
+    permissions:
+      contents: read
+      security-events: write
+    uses: skyarse/ci-workflows/.github/workflows/trivy.yml@8556163f9c60ba7bc1d95d52669c7b866724cf89
+    with:
+      upload-sarif: ${{ github.event_name != 'pull_request' }}
+
+  smoke:
     needs: checks
-    if: ${{ !contains(github.event.head_commit.message, 'Merge branch ''deps''') }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the non-root terminal locally
+        run: |
+          docker build --tag terminal-test .
+          bash scripts/smoke-container.sh terminal-test 17681 linux/amd64
+          bash scripts/smoke-auth.sh terminal-test
+      - name: Scan the local image before publication
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: terminal-test
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          cache: false
+
+  publish:
+    needs: [checks, security, smoke]
+    if: ${{ github.event_name == 'push' && github.repository == 'yrmuq/grok-build-docker' && !contains(github.event.head_commit.message, 'Merge branch ''deps''') }}
     concurrency:
       group: dev-image-push
       cancel-in-progress: false
