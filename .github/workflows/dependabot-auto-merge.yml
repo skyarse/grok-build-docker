@@ -15,4 +15,4 @@ jobs:
   auto-merge:
     uses: skyarse/ci-workflows/.github/workflows/dependabot-auto-merge.yml@8556163f9c60ba7bc1d95d52669c7b866724cf89
     with:
-      required-checks: 'checks,security / scan'
+      required-checks: 'checks,smoke,security / scan'

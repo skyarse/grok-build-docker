@@ -16,7 +16,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     NPM_CONFIG_PREFIX=/utilities/npm \
     PATH="/core/bin:/utilities/mise/shims:/utilities/cargo/bin:/utilities/uv/tools/bin:/utilities/npm/bin:/usr/local/sbin:/usr/sbin:/usr/local/bin:/usr/bin:/sbin:/bin"
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
         wget \
@@ -80,13 +81,17 @@ RUN printf '%s\n' \
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY tab.sh /app/tab.sh
+COPY zshrc /etc/zsh/zshrc
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY gh-wrapper.sh /usr/local/libexec/ghwrap/gh
 COPY terminal/ /opt/terminal-defaults/
 COPY languages/ /opt/terminal-defaults/languages/
 RUN chmod 755 /usr/local/bin/entrypoint.sh /app/tab.sh /usr/local/libexec/ghwrap/gh \
-    && chown -R 1000:1000 /app /opt/terminal-defaults
+    && ln -s /core/bin/grok /usr/local/bin/grok \
+    && ln -s /core/bin/agent /usr/local/bin/agent \
+    && chown root:root /app
 
+USER coder
 WORKDIR /projects
 EXPOSE 7681
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
