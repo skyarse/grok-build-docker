@@ -15,7 +15,7 @@ jobs:
     if: ${{ !contains(github.event.head_commit.message, 'Merge branch ''deps''') }}
     runs-on: ubuntu-latest
     concurrency:
-      group: dev-checks
+      group: dev-checks-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: skyarse/ci-workflows/.github/workflows/trivy.yml@86c961aa96e76f0436680523042809db98ce19da # v1.0.1
+    uses: skyarse/ci-workflows/.github/workflows/trivy.yml@174745a0f540424747676ab57584236d6b623a5f # v1.1.0
     with:
       upload-sarif: ${{ github.event_name != 'pull_request' }}
 
