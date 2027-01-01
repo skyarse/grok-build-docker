@@ -45,3 +45,20 @@ VALID_UNTIL=$(($(date +%s) + 60)) bash "$script" publish
 grep -Fx "image tag $AMD $IMAGE:verified-123-1-amd64" "$TRACE"
 grep -Fx "image tag $ARM $IMAGE:verified-123-1-arm64" "$TRACE"
 grep -Fx "buildx imagetools create --tag $IMAGE:$TAG $IMAGE@$AMD $IMAGE@$ARM" "$TRACE"
+
+# Workflow inputs must never become part of the shell source.
+workflow=.github/workflows/publish-image.yml
+if grep -F '${{ inputs.' "$workflow" | grep -vE '^ +([A-Z_]+|ref): \$\{\{ inputs\.[a-z]+ \}\}$'; then
+    echo "Unexpected image input interpolation" >&2
+    exit 1
+fi
+version_step=$(sed -n '/^        id: ver$/,/^$/p' "$workflow" | sed '1,/^        run: |$/d')
+export GITHUB_OUTPUT="$RUNNER_TEMP/outputs"
+INPUT_VERSION= bash -euo pipefail -c "$version_step"
+grep -Fx "version=$(tr -d '[:space:]' < VERSION)" "$GITHUB_OUTPUT"
+INPUT_VERSION=1.2.3 bash -euo pipefail -c "$version_step"
+grep -Fx 'version=1.2.3' "$GITHUB_OUTPUT"
+for invalid in $'two\nlines' $'two\rlines'; do
+    if INPUT_VERSION="$invalid" bash -euo pipefail -c "$version_step"; then exit 1; fi
+done
+test "$(wc -l < "$GITHUB_OUTPUT")" -eq 2
