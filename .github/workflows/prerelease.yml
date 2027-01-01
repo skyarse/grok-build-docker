@@ -39,6 +39,7 @@ jobs:
     secrets: inherit
 
   record:
+    if: github.repository == 'yrmuq/grok-build-docker'
     needs: [prepare, publish]
     runs-on: ubuntu-latest
     permissions:
@@ -49,6 +50,11 @@ jobs:
           ref: dev
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Confirm both image scans are current before tagging
+        uses: skyarse/ci-workflows/.github/actions/trivy@26dfc1a347c5e41be25f8025b2a3b3ecad2e8c3f
+        with:
+          phase: publish
+          valid-until: ${{ needs.publish.outputs.valid-until }}
       - name: Tag the dependency prerelease
         env:
           VERSION_NEXT: ${{ needs.prepare.outputs.version }}

@@ -23,6 +23,8 @@ jobs:
           persist-credentials: false
       - name: Test version bump
         run: bash tests/bump-version.test.sh
+      - name: Check image publication gates without registry access
+        run: bash tests/verified-images.test.sh
       - name: Test catalogs
         run: node --test tests/i18n.test.mjs
 
@@ -30,7 +32,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: skyarse/ci-workflows/.github/workflows/trivy.yml@174745a0f540424747676ab57584236d6b623a5f # v1.1.0
+    uses: skyarse/ci-workflows/.github/workflows/trivy.yml@26dfc1a347c5e41be25f8025b2a3b3ecad2e8c3f
     with:
       upload-sarif: ${{ github.event_name != 'pull_request' }}
 
@@ -49,6 +51,10 @@ jobs:
           docker build --tag terminal-test .
           bash scripts/smoke-container.sh terminal-test 17681 linux/amd64
           bash scripts/smoke-auth.sh terminal-test
+      - id: databases
+        uses: skyarse/ci-workflows/.github/actions/trivy@26dfc1a347c5e41be25f8025b2a3b3ecad2e8c3f
+        with:
+          phase: prepare
       - name: Scan the local image before publication
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -58,6 +64,12 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
           cache: false
+          skip-setup-trivy: true
+          cache-dir: ${{ runner.temp }}/trivy-cache
+      - id: freshness
+        uses: skyarse/ci-workflows/.github/actions/trivy@26dfc1a347c5e41be25f8025b2a3b3ecad2e8c3f
+        with:
+          phase: verify
 
   publish:
     needs: [checks, security, smoke]
