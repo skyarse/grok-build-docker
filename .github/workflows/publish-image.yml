@@ -2,6 +2,10 @@ name: Publish one image tag
 
 on:
   workflow_call:
+    outputs:
+      valid-until:
+        description: Earliest Trivy expiry for these images
+        value: ${{ jobs.publish.outputs.valid-until }}
     inputs:
       tag:
         required: true
@@ -21,6 +25,8 @@ jobs:
   publish:
     if: github.repository == 'yrmuq/grok-build-docker'
     runs-on: ubuntu-latest
+    outputs:
+      valid-until: ${{ steps.freshness.outputs.valid-until }}
     permissions:
       contents: read
       packages: write
@@ -32,23 +38,23 @@ jobs:
 
       - name: Resolve version
         id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [ -n "${{ inputs.version }}" ]; then
-            version="${{ inputs.version }}"
-          else
+          set -euo pipefail
+          version="$INPUT_VERSION"
+          if [[ -z "$version" ]]; then
             version="$(tr -d '[:space:]' < VERSION)"
           fi
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          if [[ -z "$version" || "$version" == *$'\n'* || "$version" == *$'\r'* ]]; then
+            echo "Expected a non-empty, single-line image version" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build amd64
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -86,22 +92,55 @@ jobs:
       - name: Start arm64
         run: bash scripts/smoke-container.sh "${IMAGE}:smoke-arm64" 17682 linux/arm64
 
-      - name: Push ${{ inputs.tag }}
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - id: databases
+        uses: skyarse/ci-workflows/.github/actions/trivy@d46b91cd7b1bcbd0db7476f2113a5d636cb97352
         with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ env.IMAGE }}:${{ inputs.tag }}
-          cache-from: |
-            type=gha,scope=amd64
-            type=gha,scope=arm64
-          cache-to: type=gha,mode=max,scope=${{ inputs.tag }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/yrmuq/grok-build-docker
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.licenses=GPL-3.0-only
-            org.opencontainers.image.version=${{ steps.ver.outputs.version }}
+          phase: prepare
+      - name: Check the release source
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          skip-setup-trivy: true
+          cache: false
+          cache-dir: ${{ runner.temp }}/trivy-cache
+      - name: Scan both tested image IDs
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+        run: bash scripts/verified-images.sh scan
+      - name: Save platform reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: image-sarif-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/amd64.sarif
+            ${{ runner.temp }}/arm64.sarif
+          retention-days: 7
+      - id: freshness
+        uses: skyarse/ci-workflows/.github/actions/trivy@d46b91cd7b1bcbd0db7476f2113a5d636cb97352
+        with:
+          phase: verify
+      - name: Block publication if the scan has expired
+        uses: skyarse/ci-workflows/.github/actions/trivy@d46b91cd7b1bcbd0db7476f2113a5d636cb97352
+        with:
+          phase: publish
+          valid-until: ${{ steps.freshness.outputs.valid-until }}
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the verified image IDs without another build
+        env:
+          TAG: ${{ inputs.tag }}
+          VALID_UNTIL: ${{ steps.freshness.outputs.valid-until }}
+        run: bash scripts/verified-images.sh publish
 
       - name: Make the package public
         continue-on-error: true
@@ -114,6 +153,8 @@ jobs:
             -f visibility=public
 
       - name: Pull without credentials
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
           docker logout ghcr.io || true
-          docker pull "${IMAGE}:${{ inputs.tag }}"
+          docker pull "${IMAGE}:${TAG}"
