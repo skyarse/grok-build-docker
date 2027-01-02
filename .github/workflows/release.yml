@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   prepare:
-    if: ${{ !contains(github.event.head_commit.message, '[release]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[release]') && !contains(github.event.head_commit.message, '[skip release]') }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
@@ -39,9 +39,9 @@ jobs:
       tag: latest
       ref: ${{ github.sha }}
       version: ${{ needs.prepare.outputs.version }}
-    secrets: inherit
 
   record:
+    if: github.repository == 'yrmuq/grok-build-docker'
     needs: [prepare, publish]
     runs-on: ubuntu-latest
     permissions:
@@ -53,6 +53,11 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Confirm both image scans are current before tagging
+        uses: skyarse/ci-workflows/.github/actions/trivy@26dfc1a347c5e41be25f8025b2a3b3ecad2e8c3f
+        with:
+          phase: publish
+          valid-until: ${{ needs.publish.outputs.valid-until }}
       - name: Tag the stable release and update dev
         env:
           VERSION_NEXT: ${{ needs.prepare.outputs.version }}

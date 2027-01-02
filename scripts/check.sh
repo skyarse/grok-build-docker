@@ -10,4 +10,5 @@ for script in ./*.sh scripts/*.sh tests/*.sh; do
     bash -n "$script"
 done
 bash tests/bump-version.test.sh
+bash tests/verified-images.test.sh
 node --test tests/i18n.test.mjs
